@@ -1,0 +1,25 @@
+-- Fix wrong bindings where auth_user_role.user_id stores username instead of real user_id.
+-- Safe to run multiple times.
+
+-- BEGIN;
+
+-- INSERT INTO auth_user_role (user_id, role_id, created_at)
+-- SELECT ai.user_id, ur.role_id, COALESCE(ur.created_at, now())
+-- FROM auth_user_role ur
+-- JOIN auth_identities ai
+--   ON ai.provider = 'local_password'
+--  AND ur.user_id = ai.provider_sub
+-- WHERE NOT EXISTS (
+--   SELECT 1
+--   FROM auth_user_role x
+--   WHERE x.user_id = ai.user_id
+--     AND x.role_id = ur.role_id
+--     AND x.deleted_at IS NULL
+-- );
+
+-- DELETE FROM auth_user_role ur
+-- USING auth_identities ai
+-- WHERE ai.provider = 'local_password'
+--   AND ur.user_id = ai.provider_sub;
+
+-- COMMIT;

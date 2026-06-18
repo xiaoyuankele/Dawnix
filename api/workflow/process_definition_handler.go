@@ -41,13 +41,20 @@ func (h *ProcessDefinitionHandler) Register(rg *gin.RouterGroup) {
 
 func (h *ProcessDefinitionHandler) Create(c *gin.Context) {
 	// 处理创建流程模板的请求
+	uid, err := getUIDFromCtx(c)
+	if err != nil {
+		h.logger.Error("failed to get uid from context", zap.Error(err))
+		writeUnauthorized(c)
+		return
+	}
+
 	req := new(ProcessDefinitionCreateReq)
 	if err := c.ShouldBindJSON(req); err != nil {
 		writeBindError(c, h.logger, "failed to bind ProcessDefinitionCreateReq", err)
 		return
 	}
 
-	id, err := h.svc.CreateProcessDefinition(c.Request.Context(), req.ToBizParams())
+	id, err := h.svc.CreateProcessDefinition(c.Request.Context(), uid, req.ToBizParams())
 	if err != nil {
 		writeInternalError(c, h.logger, "failt to CreateProcessDefinition", err)
 		return
@@ -57,13 +64,20 @@ func (h *ProcessDefinitionHandler) Create(c *gin.Context) {
 
 func (h *ProcessDefinitionHandler) List(c *gin.Context) {
 	// 处理获取流程模板列表的请求
+	uid, err := getUIDFromCtx(c)
+	if err != nil {
+		h.logger.Error("failed to get uid from context", zap.Error(err))
+		writeUnauthorized(c)
+		return
+	}
+
 	req := new(ProcessDefinitionListReq)
 	if err := c.ShouldBind(req); err != nil {
 		writeBindError(c, h.logger, "failed to bind ProcessDefinitionListReq", err)
 		return
 	}
 
-	pdList, err := h.svc.ListProcessDefinitions(c.Request.Context(), req.ToBizParams())
+	pdList, err := h.svc.ListProcessDefinitions(c.Request.Context(), uid, req.ToBizParams())
 	if err != nil {
 		writeInternalError(c, h.logger, "failt to ListProcessDefinitions", err)
 		return
@@ -84,12 +98,19 @@ func (h *ProcessDefinitionHandler) List(c *gin.Context) {
 
 func (h *ProcessDefinitionHandler) Detail(c *gin.Context) {
 	// 处理获取流程模板详情的请求
+	uid, err := getUIDFromCtx(c)
+	if err != nil {
+		h.logger.Error("failed to get uid from context", zap.Error(err))
+		writeUnauthorized(c)
+		return
+	}
+
 	req := new(ProcessDefinitionDetailReq)
 	if err := c.ShouldBindUri(req); err != nil {
 		writeBindError(c, h.logger, "failed to bind ProcessDefinitionDetailReq", err)
 		return
 	}
-	pdDetail, err := h.svc.GetProcessDefinitionDetail(c.Request.Context(), req.ID)
+	pdDetail, err := h.svc.GetProcessDefinitionDetail(c.Request.Context(), uid, req.ID)
 	if err != nil {
 		writeInternalError(c, h.logger, "fail to GetProcessDefinitionDetail", err)
 		return
@@ -110,13 +131,20 @@ func (h *ProcessDefinitionHandler) Detail(c *gin.Context) {
 }
 
 func (h *ProcessDefinitionHandler) Delete(c *gin.Context) {
+	uid, err := getUIDFromCtx(c)
+	if err != nil {
+		h.logger.Error("failed to get uid from context", zap.Error(err))
+		writeUnauthorized(c)
+		return
+	}
+
 	req := new(ProcessDefinitionDeleteReq)
 	if err := c.ShouldBindUri(req); err != nil {
 		writeBindError(c, h.logger, "failed to bind ProcessDefinitionDeleteReq", err)
 		return
 	}
 	// 处理删除流程模板的请求
-	if err := h.svc.DeleteProcessDefinition(c.Request.Context(), req.ID); err != nil {
+	if err := h.svc.DeleteProcessDefinition(c.Request.Context(), uid, req.ID); err != nil {
 		writeInternalError(c, h.logger, "fail to DeleteProcessDefinition", err)
 		return
 	}
@@ -124,12 +152,19 @@ func (h *ProcessDefinitionHandler) Delete(c *gin.Context) {
 }
 
 func (h *ProcessDefinitionHandler) Update(c *gin.Context) {
+	uid, err := getUIDFromCtx(c)
+	if err != nil {
+		h.logger.Error("failed to get uid from context", zap.Error(err))
+		writeUnauthorized(c)
+		return
+	}
+
 	req := new(ProcessDefinitionUpdateReq)
 	if err := c.ShouldBindJSON(req); err != nil {
 		writeBindError(c, h.logger, "failed to bind ProcessDefinitionUpdateReq body", err)
 		return
 	}
-	if err := h.svc.UpdateProcessDefinition(c.Request.Context(), req.ID, req.ProcessDefinitionCreateReq.ToBizParams()); err != nil {
+	if err := h.svc.UpdateProcessDefinition(c.Request.Context(), uid, req.ID, req.ProcessDefinitionCreateReq.ToBizParams()); err != nil {
 		writeInternalError(c, h.logger, "fail to UpdateProcessDefinition", err)
 		return
 	}

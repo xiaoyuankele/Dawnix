@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/casbin/casbin/v3"
+	gormadapter "github.com/casbin/gorm-adapter/v3"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/hobbyGG/Dawnix/api"
 	authAPI "github.com/hobbyGG/Dawnix/api/auth"
 	"github.com/hobbyGG/Dawnix/api/workflow"
+	"github.com/hobbyGG/Dawnix/internal/auth/authorization"
 	authData "github.com/hobbyGG/Dawnix/internal/auth/data"
 	authModel "github.com/hobbyGG/Dawnix/internal/auth/data/model"
 	authService "github.com/hobbyGG/Dawnix/internal/auth/service"
@@ -65,6 +68,11 @@ func NewAppManual(logger *zap.Logger, cfg *conf.Bootstrap) (*App, error) {
 		&dataModel.Record{},
 		&authModel.User{},
 		&authModel.AuthIdentity{},
+		//新加权限管理四张表格
+		&authModel.Role{},
+		&authModel.Permission{},
+		&authModel.UserRole{},
+		&authModel.RolePermission{},
 	)
 
 	// rdb 初始化
@@ -111,6 +119,56 @@ func NewAppManual(logger *zap.Logger, cfg *conf.Bootstrap) (*App, error) {
 		RecordRepo,
 	)
 
+	authRepo := authData.NewRepo(dataObj)
+
+	// 初始化 Casbin（使用与 casbin/v3 匹配的 gorm-adapter/v3）
+	// 这样 Casbin 的策略能够落到独立的 casbin_rule 表中，满足生产环境持久化要求。
+	adapter, err := gormadapter.NewAdapterByDBUseTableName(db, "", "casbin_rule")
+	if err != nil {
+		return nil, fmt.Errorf("fail to initialize casbin adapter: %w", err)
+	}
+	enforcer, err := casbin.NewEnforcer("internal/auth/casbin_model.conf", adapter)
+	if err != nil {
+		return nil, fmt.Errorf("fail to create casbin enforcer: %w", err)
+	}
+	if err := enforcer.LoadPolicy(); err != nil {
+		return nil, fmt.Errorf("fail to load casbin policy: %w", err)
+	}
+
+	// 从数据库同步 role -> permission
+	type rpRow struct {
+		RoleName string
+		PermCode string
+	}
+	var rps []rpRow
+	rpTable := authModel.RolePermission{}.TableName()
+	permTable := authModel.Permission{}.TableName()
+	roleTable := authModel.Role{}.TableName()
+	if err := db.Table(rpTable + " rp").Select("ar.role_name as role_name, p.permission_code as perm_code").Joins("join " + permTable + " p on p.id = rp.permission_id").Joins("join " + roleTable + " ar on ar.id = rp.role_id").Where("p.status = 'ACTIVE'").Scan(&rps).Error; err != nil {
+		return nil, fmt.Errorf("load role-permission failed: %w", err)
+	}
+	for _, row := range rps {
+		_, _ = enforcer.AddPolicy(row.RoleName, row.PermCode, "*")
+	}
+
+	// 同步 user -> role
+	type urRow struct {
+		UserID   string
+		RoleName string
+	}
+	var urs []urRow
+	urTable := authModel.UserRole{}.TableName()
+	if err := db.Table(urTable + " ur").Select("ur.user_id, ar.role_name as role_name").Joins("join " + roleTable + " ar on ar.id = ur.role_id").Where("ar.deleted_at IS NULL").Scan(&urs).Error; err != nil {
+		return nil, fmt.Errorf("load user-role failed: %w", err)
+	}
+	for _, row := range urs {
+		_, _ = enforcer.AddGroupingPolicy(row.UserID, row.RoleName)
+	}
+	if err := enforcer.SavePolicy(); err != nil {
+		return nil, fmt.Errorf("save casbin policy failed: %w", err)
+	}
+	// Casbin 策略已持久化到 casbin_rule 表，服务重启后仍可加载。
+
 	processDefinitionSvc := service.NewProcessDefinitionService(processDefinitionRepo, logger, cfg.Biz.Features.EmailService.Enabled)
 	processDefinitionHandler := workflow.NewProcessDefinitionHandler(processDefinitionSvc, logger)
 
@@ -123,7 +181,7 @@ func NewAppManual(logger *zap.Logger, cfg *conf.Bootstrap) (*App, error) {
 
 	taskSvc := service.NewTaskService(taskRepo, scheduler, logger, cfg.Biz.Task.DefaultScope)
 	taskHandler := workflow.NewTaskHandler(taskSvc, logger)
-	authRepo := authData.NewRepo(dataObj)
+
 	authSvc, err := authService.NewService(authRepo, authService.Config{
 		JWTSecret:        cfg.Auth.JWT.Secret,
 		JWTIssuer:        cfg.Auth.JWT.Issuer,
@@ -134,7 +192,12 @@ func NewAppManual(logger *zap.Logger, cfg *conf.Bootstrap) (*App, error) {
 	}
 	authHandler := authAPI.NewHandler(authSvc, logger)
 	enumHandler := workflow.NewEnumHandler(cfg.Biz.Features.EmailService.Enabled, authSvc)
+	// JWT 中间件：验证请求中的 token，提取用户 ID 到 context
 	authMiddleware := authService.JWTMiddleware(authSvc)
+
+	// Casbin 授权中间件：基于用户 ID 和请求路由进行权限检查
+	// 重要：必须在 JWT 中间件之后注册，因为它依赖 JWT 中间件注入的 uid
+	casbinMiddleware := authorization.Middleware(enforcer)
 
 	// 允许跨域中间件配置
 	config := cors.DefaultConfig()
@@ -142,8 +205,13 @@ func NewAppManual(logger *zap.Logger, cfg *conf.Bootstrap) (*App, error) {
 	config.AllowMethods = []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"}
 	config.AllowHeaders = []string{"Origin", "Content-Type", "Accept", "Authorization"}
 
+	// ========== 步骤 3: 注册所有路由的权限要求 ==========
+	// 在路由构建前，一次性注册所有受保护端点需要的权限
+	// 这些映射会被 Casbin 中间件使用，在请求进入 handler 前进行检查
+	authorization.RegisterAllRoutePermissions()
+
 	r := api.NewRouter(
-		[]gin.HandlerFunc{cors.New(config), authMiddleware},
+		[]gin.HandlerFunc{cors.New(config), authMiddleware, casbinMiddleware},
 		authHandler,
 		processDefinitionHandler,
 		enumHandler,
@@ -152,10 +220,12 @@ func NewAppManual(logger *zap.Logger, cfg *conf.Bootstrap) (*App, error) {
 		recordHandler,
 	)
 
-	app := &App{
+	return &App{
 		Server:   r,
 		HTTPAddr: cfg.Server.HTTP.Addr,
-		Cleanup:  cleanup,
-	}
-	return app, nil
+		Cleanup: func() {
+			cleanup()
+			_ = rdb.Close()
+		},
+	}, nil
 }

@@ -30,12 +30,19 @@ func (h *TaskHandler) Register(rg *gin.RouterGroup) {
 
 func (h *TaskHandler) Detail(c *gin.Context) {
 	// 处理获取任务详情的请求
+	uid, err := getUIDFromCtx(c)
+	if err != nil {
+		h.logger.Error("failed to get uid from context", zap.Error(err))
+		writeUnauthorized(c)
+		return
+	}
+
 	req := new(GetTaskDetailReq)
 	if err := c.ShouldBindUri(req); err != nil {
 		writeBindError(c, h.logger, "failed to bind GetTaskDetailReq", err)
 		return
 	}
-	taskDetailView, err := h.svc.GetTaskDetailView(c.Request.Context(), req.ID)
+	taskDetailView, err := h.svc.GetTaskDetailView(c.Request.Context(), uid, req.ID)
 	if err != nil {
 		writeInternalError(c, h.logger, "failed to get task detail", err)
 		return

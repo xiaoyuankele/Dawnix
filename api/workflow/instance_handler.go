@@ -30,7 +30,7 @@ func (h *InstanceHandler) Register(rg *gin.RouterGroup) {
 
 func (h *InstanceHandler) Create(c *gin.Context) {
 	// 处理创建实例的请求
-	uid, err := getUIDFromCtx(c)
+	uid, err := getUIDFromCtx(c) //uid的作用有哪些？
 	if err != nil {
 		h.logger.Error("failed to get uid from context", zap.Error(err))
 		writeUnauthorized(c)
@@ -55,12 +55,19 @@ func (h *InstanceHandler) Create(c *gin.Context) {
 
 func (h *InstanceHandler) List(c *gin.Context) {
 	// 处理获取实例列表的请求
+	uid, err := getUIDFromCtx(c)
+	if err != nil {
+		h.logger.Error("failed to get uid from context", zap.Error(err))
+		writeUnauthorized(c)
+		return
+	}
+
 	req := new(ListInstancesReq)
 	if err := c.ShouldBindQuery(req); err != nil {
 		writeBindError(c, h.logger, "failed to bind ListInstancesReq", err)
 		return
 	}
-	instances, err := h.svc.ListInstances(c.Request.Context(), req.ToBizParams())
+	instances, err := h.svc.ListInstances(c.Request.Context(), uid, req.ToBizParams())
 	if err != nil {
 		writeInternalError(c, h.logger, "failed to list instances", err)
 		return
@@ -83,12 +90,19 @@ func (h *InstanceHandler) List(c *gin.Context) {
 
 func (h *InstanceHandler) Detail(c *gin.Context) {
 	// 处理获取实例详情的请求
+	uid, err := getUIDFromCtx(c)
+	if err != nil {
+		h.logger.Error("failed to get uid from context", zap.Error(err))
+		writeUnauthorized(c)
+		return
+	}
+
 	req := new(GetInstanceDetailReq)
 	if err := c.ShouldBindUri(req); err != nil {
 		writeBindError(c, h.logger, "failed to bind GetInstanceDetailReq", err)
 		return
 	}
-	instance, err := h.svc.GetInstanceDetail(c.Request.Context(), req.ID)
+	instance, err := h.svc.GetInstanceDetail(c.Request.Context(), uid, req.ID)
 	if err != nil {
 		writeInternalError(c, h.logger, "failed to get instance detail", err)
 		return
@@ -134,12 +148,19 @@ func (h *InstanceHandler) Detail(c *gin.Context) {
 
 func (h *InstanceHandler) Delete(c *gin.Context) {
 	// 处理删除实例的请求
+	uid, err := getUIDFromCtx(c)
+	if err != nil {
+		h.logger.Error("failed to get uid from context", zap.Error(err))
+		writeUnauthorized(c)
+		return
+	}
+
 	req := new(DeleteInstanceReq)
 	if err := c.ShouldBindUri(req); err != nil {
 		writeBindError(c, h.logger, "failed to bind DeleteInstanceReq", err)
 		return
 	}
-	if err := h.svc.DeleteInstance(c.Request.Context(), req.ID); err != nil {
+	if err := h.svc.DeleteInstance(c.Request.Context(), uid, req.ID); err != nil {
 		writeInternalError(c, h.logger, "failed to delete instance", err)
 		return
 	}

@@ -239,3 +239,23 @@ func (s *Service) SearchActiveUsers(ctx context.Context, keyword string, limit i
 	}
 	return result, nil
 }
+
+// 新增权限管理相关的service 2026.5.3
+func (s *Service) ListUserPermissions(ctx context.Context, userID string) ([]string, error) {
+	return s.repo.GetPermissionsByUserID(ctx, userID)
+}
+
+//这个在repo中并没有定义！
+func (s *Service) HasPermission(ctx context.Context, userID, permission string) (bool, error) {
+	perms, err := s.repo.GetPermissionsByUserID(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+
+	for _, perm := range perms { //遍历用户的权限列表，检查是否包含指定权限
+		if perm == permission {
+			return true, nil
+		}
+	}
+	return false, nil
+}

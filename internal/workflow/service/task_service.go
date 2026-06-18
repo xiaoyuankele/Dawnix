@@ -10,11 +10,22 @@ import (
 	"go.uber.org/zap"
 )
 
+// TaskService 处理流程任务的业务逻辑
+//
+// 架构改进（权限检查移至中间件）：
+//   - 原来：permissionChecker 字段 + 每个方法内调用 requirePermission()
+//   - 现在：移除权限检查，业务层纯粹处理任务逻辑
+//
+// 原理：
+//   - 请求在进入此 service 之前已经通过 Casbin 中间件验证
+//   - GetTaskDetailView、ListTasksView、CompleteTask 方法被调用时，
+//     调用者已确保拥有所需权限
+//   - 业务层不再需要重复检查，减少耦合和冗余
 type TaskService struct {
-	repo         biz.TaskRepo
-	scheduler    biz.TaskScheduler
-	logger       *zap.Logger
-	defaultScope string
+	repo              biz.TaskRepo
+	scheduler         biz.TaskScheduler
+	logger            *zap.Logger
+	defaultScope      string
 }
 
 func NewTaskService(repo biz.TaskRepo, scheduler biz.TaskScheduler, logger *zap.Logger, defaultScope string) *TaskService {
@@ -24,7 +35,7 @@ func NewTaskService(repo biz.TaskRepo, scheduler biz.TaskScheduler, logger *zap.
 	return &TaskService{repo: repo, scheduler: scheduler, logger: logger, defaultScope: defaultScope}
 }
 
-func (s *TaskService) GetTaskDetailView(ctx context.Context, taskID int64) (*domain.TaskDetailView, error) {
+func (s *TaskService) GetTaskDetailView(ctx context.Context, userID string, taskID int64) (*domain.TaskDetailView, error) {
 	detailView, err := s.repo.GetDetailView(ctx, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get task detail: %w", err)
@@ -39,6 +50,7 @@ func (s *TaskService) ListTasksView(ctx context.Context, params *biz.ListTasksPa
 	if params.UserID == "" {
 		return nil, 0, fmt.Errorf("user id is required")
 	}
+	// Authorization moved to middleware; business logic no longer performs permission checks.
 	if params.Scope == "" {
 		params.Scope = s.defaultScope
 	}
@@ -65,6 +77,7 @@ func (s *TaskService) CompleteTask(ctx context.Context, params *biz.CompleteTask
 	if params.UserID == "" {
 		return fmt.Errorf("user id is required")
 	}
+	// Authorization moved to middleware; business logic no longer performs permission checks.
 	// 根据id拿到任务实例
 	task, err := s.repo.GetByID(ctx, params.TaskID)
 	if err != nil {

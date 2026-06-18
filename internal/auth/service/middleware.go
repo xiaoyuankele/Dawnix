@@ -42,5 +42,10 @@ func shouldSkipJWT(c *gin.Context) bool {
 	if fullPath == "" {
 		fullPath = c.Request.URL.Path
 	}
-	return strings.HasPrefix(fullPath, "/api/v1/auth/")
+	switch fullPath {
+	case "/api/v1/auth/signin", "/api/v1/auth/signup", "/api/v1/auth/logout":
+		return true
+	default:
+		return false
+	}
 }

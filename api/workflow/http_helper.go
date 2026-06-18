@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -15,6 +16,11 @@ func writeBindError(c *gin.Context, logger *zap.Logger, message string, err erro
 
 func writeInternalError(c *gin.Context, logger *zap.Logger, message string, err error) {
 	logger.Error(message, zap.Error(err))
+	// Map permission denied errors to 403 Forbidden so frontend receives proper status
+	if err != nil && strings.Contains(err.Error(), "permission denied") {
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		return
+	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 }
 

@@ -11,12 +11,20 @@ import (
 	"go.uber.org/zap"
 )
 
+// ProcessDefinitionService 处理流程定义的业务逻辑
+//
+// 权限管理优化：
+//   - 移除了原有的 permissionChecker 字段和构造参数
+//   - 不再在 Create/List/Detail/Update/Delete 方法中调用 requirePermission()
+//   - 权限检查由 Casbin 中间件在请求入口完成
+//   - 此 service 接收到的请求已确保用户已认证且已授权
 type ProcessDefinitionService struct {
-	repo                biz.ProcessDefinitionRepo
-	logger              *zap.Logger
-	emailServiceEnabled bool
+    repo                biz.ProcessDefinitionRepo
+    logger              *zap.Logger
+    emailServiceEnabled bool
 }
 
+// NewProcessDefinitionService 创建流程定义服务
 func NewProcessDefinitionService(repo biz.ProcessDefinitionRepo, logger *zap.Logger, emailServiceEnabled bool) *ProcessDefinitionService {
 	return &ProcessDefinitionService{
 		repo:                repo,
@@ -25,11 +33,16 @@ func NewProcessDefinitionService(repo biz.ProcessDefinitionRepo, logger *zap.Log
 	}
 }
 
-func (s *ProcessDefinitionService) CreateProcessDefinition(c context.Context, params *biz.ProcessDefinitionCreateParams) (int64, error) {
+// CreateProcessDefinition 创建一个新的流程定义
+//
+// 权限注意：此方法调用前，Casbin 中间件已验证用户拥有 "workflow.definition.create" 权限
+func (s *ProcessDefinitionService) CreateProcessDefinition(c context.Context, userID string, params *biz.ProcessDefinitionCreateParams) (int64, error) {
 	model, err := s.validateAndBuildModel(params)
 	if err != nil {
 		return 0, err
 	}
+	model.CreatedBy = userID
+	model.UpdatedBy = userID
 	id, err := s.repo.Create(c, model)
 	if err != nil {
 		return 0, fmt.Errorf("create failed: %w", err)
@@ -37,7 +50,10 @@ func (s *ProcessDefinitionService) CreateProcessDefinition(c context.Context, pa
 	return id, nil
 }
 
-func (s *ProcessDefinitionService) ListProcessDefinitions(ctx context.Context, params *biz.ProcessDefinitionListParams) ([]domain.ProcessDefinition, error) {
+// ListProcessDefinitions 列出流程定义列表
+//
+// 权限注意：此方法调用前，Casbin 中间件已验证用户拥有 "workflow.definition.list" 权限
+func (s *ProcessDefinitionService) ListProcessDefinitions(ctx context.Context, userID string, params *biz.ProcessDefinitionListParams) ([]domain.ProcessDefinition, error) {
 	// 这里实现获取流程模板列表的业务逻辑
 	// 业务校验：分页参数是否合法
 	pdList, err := s.repo.List(ctx, params)
@@ -47,7 +63,10 @@ func (s *ProcessDefinitionService) ListProcessDefinitions(ctx context.Context, p
 	return pdList, nil
 }
 
-func (s *ProcessDefinitionService) GetProcessDefinitionDetail(ctx context.Context, id int64) (*domain.ProcessDefinition, error) {
+// GetProcessDefinitionDetail 获取流程定义详情
+//
+// 权限注意：此方法调用前，Casbin 中间件已验证用户拥有 "workflow.definition.detail" 权限
+func (s *ProcessDefinitionService) GetProcessDefinitionDetail(ctx context.Context, userID string, id int64) (*domain.ProcessDefinition, error) {
 	// 这里实现获取流程模板详情的业务逻辑
 	pdDetail, err := s.repo.GetByID(ctx, id)
 	if err != nil {
@@ -56,7 +75,10 @@ func (s *ProcessDefinitionService) GetProcessDefinitionDetail(ctx context.Contex
 	return pdDetail, nil
 }
 
-func (s *ProcessDefinitionService) DeleteProcessDefinition(ctx context.Context, id int64) error {
+// DeleteProcessDefinition 删除一个流程定义
+//
+// 权限注意：此方法调用前，Casbin 中间件已验证用户拥有 "workflow.definition.delete" 权限
+func (s *ProcessDefinitionService) DeleteProcessDefinition(ctx context.Context, userID string, id int64) error {
 	// 这里实现删除流程模板的业务逻辑
 	// 业务校验：流程模板是否存在，是否允许删除等
 
@@ -64,7 +86,10 @@ func (s *ProcessDefinitionService) DeleteProcessDefinition(ctx context.Context, 
 	return nil
 }
 
-func (s *ProcessDefinitionService) UpdateProcessDefinition(ctx context.Context, id int64, params *biz.ProcessDefinitionCreateParams) error {
+// UpdateProcessDefinition 更新一个流程定义
+//
+// 权限注意：此方法调用前，Casbin 中间件已验证用户拥有 "workflow.definition.update" 权限
+func (s *ProcessDefinitionService) UpdateProcessDefinition(ctx context.Context, userID string, id int64, params *biz.ProcessDefinitionCreateParams) error {
 	if id <= 0 {
 		return fmt.Errorf("id is invalid")
 	}
@@ -83,6 +108,7 @@ func (s *ProcessDefinitionService) UpdateProcessDefinition(ctx context.Context, 
 	model.IsActive = existModel.IsActive
 	model.CreatedAt = existModel.CreatedAt
 	model.CreatedBy = existModel.CreatedBy
+	model.UpdatedBy = userID
 	if model.Code == "" {
 		model.Code = existModel.Code
 	}
@@ -204,7 +230,7 @@ func validateGraphStructure(graph *domain.GraphModel) error {
 		return fmt.Errorf("graph must contain at least one end node")
 	}
 
-	// 
+	//
 	inDegree := make(map[string]int, len(nodeByID))
 	outDegree := make(map[string]int, len(nodeByID))
 	edgeIDs := make(map[string]struct{}, len(graph.Edges))
@@ -250,7 +276,7 @@ func validateGraphStructure(graph *domain.GraphModel) error {
 		}
 
 		// 非网关节点不能有多个出边
-		if !domain.IsGateway(node.Type) && outDegree[node.ID] > 1{
+		if !domain.IsGateway(node.Type) && outDegree[node.ID] > 1 {
 			return fmt.Errorf("only gateway can have more then 1 edge")
 		}
 	}
